@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>UroTrack — Kalkulator & Pelacak Skor IPSS</title>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+<style>
+  :root { color-scheme: light; box-sizing: border-box; padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+  html { scroll-padding-top: env(safe-area-inset-top, 0px); }
+  body { margin: 0; background: #eef5fb; color: #12263a; font-family: 'Atkinson Hyperlegible', system-ui, sans-serif; font-size: 18px; }
+  button:focus-visible, input:focus-visible { outline: 3px solid #1d6fb8; outline-offset: 2px; }
+  @media print { .no-print { display: none !important; } body { background: #fff; } }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useMemo } = React;
+
+const Q = [
+  { k: 'q1', t: 'Pengosongan tidak tuntas', q: 'Seberapa sering Anda merasa kandung kemih belum kosong sepenuhnya setelah selesai buang air kecil?' },
+  { k: 'q2', t: 'Frekuensi', q: 'Seberapa sering Anda harus buang air kecil kembali dalam waktu kurang dari 2 jam setelah selesai buang air kecil?' },
+  { k: 'q3', t: 'Intermitensi', q: 'Seberapa sering pancaran air seni Anda terputus-putus saat buang air kecil?' },
+  { k: 'q4', t: 'Urgensi', q: 'Seberapa sering Anda merasa sulit menahan keinginan untuk buang air kecil?' },
+  { k: 'q5', t: 'Pancaran lemah', q: 'Seberapa sering pancaran air seni Anda terasa lemah?' },
+  { k: 'q6', t: 'Mengejan', q: 'Seberapa sering Anda harus mengejan untuk memulai buang air kecil?' },
+  { k: 'q7', t: 'Nokturia', q: 'Berapa kali rata-rata Anda terbangun dari tidur di malam hari untuk buang air kecil?', noc: true },
+];
+const FREQ = ['Tidak pernah', 'Kurang dari 1 kali dalam 5 kali berkemih', 'Kurang dari setengah waktu', 'Kira-kira setengah waktu', 'Lebih dari setengah waktu', 'Hampir selalu'];
+const NOC = ['Tidak pernah', '1 kali', '2 kali', '3 kali', '4 kali', '5 kali atau lebih'];
+const QOL = ['Sangat senang', 'Senang', 'Pada umumnya puas', 'Campur aduk / netral', 'Pada umumnya tidak puas', 'Tidak bahagia', 'Sangat menderita'];
+
+const seed = () => {
+  const d = (n) => new Date(Date.now() - n * 86400000).toISOString();
+  const mk = (id, n, total, v, s, qol) => ({ id, date: d(n), name: 'Contoh', age: '65', total, voiding: v, storage: s, qol, sample: true });
+  return [mk('s1', 150, 22, 14, 8, 4), mk('s2', 100, 18, 11, 7, 3), mk('s3', 50, 13, 8, 5, 3), mk('s4', 10, 9, 6, 3, 2)];
+};
+const cat = (t) => t <= 7
+  ? { n: 'Gejala Ringan', c: '#15803d', bg: '#e6f6ec', tip: ['Lakukan pemantauan berkala (watchful waiting).', 'Atur asupan cairan; kurangi kafein dan alkohol menjelang tidur.', 'Evaluasi ulang skor dalam 3–6 bulan.'] }
+  : t <= 19
+  ? { n: 'Gejala Sedang', c: '#b45309', bg: '#fef3dc', tip: ['Konsultasikan ke dokter untuk pemeriksaan fisik, termasuk colok dubur dan USG.', 'Dokter dapat mempertimbangkan terapi obat (medikamentosa).', 'Catat pola berkemih dan bawa hasil skor ini saat kontrol.'] }
+  : { n: 'Gejala Berat', c: '#b91c1c', bg: '#fde8e8', tip: ['Segera periksakan diri ke dokter spesialis urologi.', 'Anda memerlukan evaluasi menyeluruh dan penanganan lanjutan.', 'Jangan menunda, terutama bila gejala mengganggu aktivitas.'] };
+const fmt = (iso) => new Date(iso).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+
+function Icon({ d, size = 22 }) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{d}</svg>;
+}
+const I = {
+  form: <><rect x="5" y="3" width="14" height="18" rx="2" /><path d="M9 8h6M9 12h6M9 16h3" /></>,
+  res: <><path d="M3 12h4l3-8 4 16 3-8h4" /></>,
+  hist: <><path d="M3 3v18h18" /><path d="M7 15l4-4 3 3 5-6" /></>,
+  warn: <><path d="M12 3l10 18H2z" /><path d="M12 10v5M12 18v.01" /></>,
+  copy: <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 012-2h9" /></>,
+  print: <><path d="M6 9V3h12v6M6 18H4a1 1 0 01-1-1v-6a2 2 0 012-2h14a2 2 0 012 2v6a1 1 0 01-1 1h-2" /><rect x="6" y="14" width="12" height="7" /></>,
+  save: <><path d="M5 3h11l3 3v15H5z" /><path d="M8 3v5h7V3M8 21v-7h8v7" /></>,
+  trash: <><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></>,
+  drop: <><path d="M12 3s6 7 6 11a6 6 0 01-12 0c0-4 6-11 6-11z" /></>,
+};
+
+function Trend({ data }) {
+  const W = 340, H = 220, L = 30, R = 10, T = 10, B = 34;
+  const pts = [...data].sort((a, b) => new Date(a.date) - new Date(b.date));
+  const x = (i) => L + (pts.length < 2 ? (W - L - R) / 2 : (i * (W - L - R)) / (pts.length - 1));
+  const y = (v) => T + (H - T - B) * (1 - v / 35);
+  const band = (a, b, c) => <rect x={L} y={y(b)} width={W - L - R} height={y(a) - y(b)} fill={c} />;
+  return (
+    <div className="overflow-x-auto"><svg viewBox={`0 0 ${W} ${H}`} className="w-full min-w-[300px]" role="img" aria-label="Grafik tren skor IPSS">
+      {band(0, 7, '#e6f6ec')}{band(7, 19, '#fef3dc')}{band(19, 35, '#fde8e8')}
+      {[0, 7, 19, 35].map((v) => <g key={v}><line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke="#c3d3e2" strokeWidth="1" /><text x={L - 5} y={y(v) + 4} fontSize="11" textAnchor="end" fill="#4a6178">{v}</text></g>)}
+      <polyline fill="none" stroke="#1d6fb8" strokeWidth="3" points={pts.map((p, i) => `${x(i)},${y(p.total)}`).join(' ')} />
+      {pts.map((p, i) => <g key={p.id}><circle cx={x(i)} cy={y(p.total)} r="5.5" fill="#1d6fb8" stroke="#fff" strokeWidth="2" /><text x={x(i)} y={y(p.total) - 10} fontSize="12" fontWeight="700" textAnchor="middle" fill="#12263a">{p.total}</text><text x={x(i)} y={H - 14} fontSize="10" textAnchor="middle" fill="#4a6178">{new Date(p.date).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })}</text></g>)}
+    </svg></div>
+  );
+}
+
+function App() {
+  const [tab, setTab] = useState('form');
+  const [name, setName] = useState('');
+  const [age, setAge] = useState('');
+  const [ans, setAns] = useState({});
+  const [missing, setMissing] = useState([]);
+  const [result, setResult] = useState(null);
+  const [toast, setToast] = useState('');
+  const [hist, setHist] = useState(() => { try { const s = localStorage.getItem('urotrack'); if (s) return JSON.parse(s); } catch (e) {} return seed(); });
+  useEffect(() => { try { localStorage.setItem('urotrack', JSON.stringify(hist)); } catch (e) {} }, [hist]);
+  const say = (m) => { setToast(m); setTimeout(() => setToast(''), 2200); };
+
+  const keys = [...Q.map((q) => q.k), 'qol'];
+  const done = keys.filter((k) => ans[k] !== undefined).length;
+
+  const calc = () => {
+    const miss = keys.filter((k) => ans[k] === undefined);
+    setMissing(miss);
+    if (miss.length) { document.getElementById('f-' + miss[0])?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+    const a = ans;
+    setResult({ id: 'r' + Date.now(), date: new Date().toISOString(), name: name.trim(), age: age.trim(), total: Q.reduce((s, q) => s + a[q.k], 0), voiding: a.q1 + a.q3 + a.q5 + a.q6, storage: a.q2 + a.q4 + a.q7, qol: a.qol, saved: false });
+    setTab('result'); window.scrollTo(0, 0);
+  };
+  const reset = () => { setAns({}); setMissing([]); setResult(null); setName(''); setAge(''); };
+
+  const summary = (r) => `*Ringkasan IPSS (UroTrack)*\nTanggal: ${fmt(r.date)}\n${r.name ? 'Nama/Inisial: ' + r.name + '\n' : ''}${r.age ? 'Usia: ' + r.age + ' tahun\n' : ''}\nIPSS ${r.total} • QoL ${r.qol}\nKategori: ${cat(r.total).n}\nSkor voiding/obstruktif: ${r.voiding}/20\nSkor storage/iritatif: ${r.storage}/15\n\n_Hasil skrining mandiri, bukan diagnosis. Mohon dievaluasi dokter._`;
+  const copy = async (r) => {
+    const t = summary(r);
+    try { await navigator.clipboard.writeText(t); say('Ringkasan disalin'); }
+    catch (e) { const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); say('Ringkasan disalin'); } catch (e2) { say('Gagal menyalin'); } ta.remove(); }
+  };
+  const save = () => { setHist((h) => [...h, { ...result, saved: true }]); setResult({ ...result, saved: true }); say('Tersimpan ke riwayat'); };
+  const print = () => { try { window.print(); } catch (e) { say('Cetak tidak tersedia di sini'); } };
+
+  const Btn = ({ onClick, children, kind = 'p', disabled }) => (
+    <button onClick={onClick} disabled={disabled} className={`w-full min-h-[56px] rounded-2xl px-4 font-bold flex items-center justify-center gap-2 ${kind === 'p' ? 'bg-[#1d6fb8] text-white' : 'bg-white border-2 border-[#1d6fb8] text-[#1d6fb8]'} ${disabled ? 'opacity-50' : 'active:scale-[.98]'}`}>{children}</button>
+  );
+
+  const r = result;
+  const c = r && cat(r.total);
+
+  return (
+    <div className="max-w-xl mx-auto pb-28">
+      <header className="no-print bg-[#1d6fb8] text-white px-5 pt-6 pb-5 rounded-b-3xl">
+        <div className="flex items-center gap-2"><Icon d={I.drop} size={28} /><h1 className="text-2xl font-bold">UroTrack</h1></div>
+        <p className="text-blue-100 text-base mt-1">Kalkulator & pelacak skor IPSS (gejala prostat)</p>
+      </header>
+
+      <main className="px-4 pt-5">
+        {tab === 'form' && (
+          <section>
+            <div className="bg-white rounded-2xl p-4 mb-4 shadow-sm">
+              <p className="font-bold mb-2">Data diri (opsional)</p>
+              <div className="flex gap-3">
+                <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nama / inisial" className="flex-1 min-w-0 border-2 border-slate-200 rounded-xl px-3 min-h-[52px]" />
+                <input value={age} onChange={(e) => setAge(e.target.value.replace(/\D/g, '').slice(0, 3))} inputMode="numeric" placeholder="Usia" className="w-24 border-2 border-slate-200 rounded-xl px-3 min-h-[52px]" />
+              </div>
+              <p className="text-slate-600 text-base mt-3">Jawab sesuai kondisi Anda dalam <b>1 bulan terakhir</b>.</p>
+            </div>
+
+            <div className="sticky top-0 z-10 bg-[#eef5fb] py-2" style={{ top: 'env(safe-area-inset-top, 0px)' }}>
+              <div className="flex justify-between text-base font-bold mb-1"><span>Terjawab {done} dari 8</span><span>{Math.round((done / 8) * 100)}%</span></div>
+              <div className="h-3 bg-white rounded-full overflow-hidden border border-slate-200"><div className="h-full bg-[#1d6fb8] transition-all" style={{ width: (done / 8) * 100 + '%' }} /></div>
+            </div>
+
+            {Q.map((q, i) => (
+              <fieldset key={q.k} id={'f-' + q.k} className={`bg-white rounded-2xl p-4 mt-4 shadow-sm ${missing.includes(q.k) ? 'ring-4 ring-red-300' : ''}`}>
+                <legend className="sr-only">{q.t}</legend>
+                <p className="text-sm font-bold text-[#1d6fb8]">Pertanyaan {i + 1} • {q.t}</p>
+                <p className="font-bold mt-1 mb-3 leading-snug">{q.q}</p>
+                <div className="grid gap-2">
+                  {(q.noc ? NOC : FREQ).map((l, v) => (
+                    <button key={v} onClick={() => setAns({ ...ans, [q.k]: v })} aria-pressed={ans[q.k] === v} className={`text-left min-h-[52px] px-3 py-2 rounded-xl border-2 flex gap-3 items-center ${ans[q.k] === v ? 'bg-[#1d6fb8] border-[#1d6fb8] text-white' : 'bg-[#f6faff] border-slate-200'}`}>
+                      <span className={`shrink-0 w-8 h-8 rounded-full grid place-items-center font-bold ${ans[q.k] === v ? 'bg-white text-[#1d6fb8]' : 'bg-slate-200'}`}>{v}</span><span>{l}</span>
+                    </button>
+                  ))}
+                </div>
+                {missing.includes(q.k) && <p className="text-red-700 font-bold mt-2">Pertanyaan ini belum diisi.</p>}
+              </fieldset>
+            ))}
+
+            <fieldset id="f-qol" className={`bg-white rounded-2xl p-4 mt-4 shadow-sm ${missing.includes('qol') ? 'ring-4 ring-red-300' : ''}`}>
+              <p className="text-sm font-bold text-[#1d6fb8]">Kualitas hidup</p>
+              <p className="font-bold mt-1 mb-3 leading-snug">Jika sisa hidup Anda harus dijalani dengan kondisi buang air kecil seperti sekarang, bagaimana perasaan Anda?</p>
+              <div className="grid gap-2">
+                {QOL.map((l, v) => (
+                  <button key={v} onClick={() => setAns({ ...ans, qol: v })} aria-pressed={ans.qol === v} className={`text-left min-h-[52px] px-3 py-2 rounded-xl border-2 flex gap-3 items-center ${ans.qol === v ? 'bg-[#1d6fb8] border-[#1d6fb8] text-white' : 'bg-[#f6faff] border-slate-200'}`}>
+                    <span className={`shrink-0 w-8 h-8 rounded-full grid place-items-center font-bold ${ans.qol === v ? 'bg-white text-[#1d6fb8]' : 'bg-slate-200'}`}>{v}</span><span>{l}</span>
+                  </button>
+                ))}
+              </div>
+              {missing.includes('qol') && <p className="text-red-700 font-bold mt-2">Pertanyaan kualitas hidup belum diisi.</p>}
+            </fieldset>
+
+            {missing.length > 0 && <div className="mt-4 bg-red-50 border-2 border-red-300 rounded-2xl p-3 font-bold text-red-800">Belum terjawab: {missing.map((k) => (k === 'qol' ? 'Kualitas hidup' : 'Pertanyaan ' + k.slice(1))).join(', ')}.</div>}
+            <div className="mt-4 grid gap-3"><Btn onClick={calc}>Hitung skor</Btn><Btn kind="s" onClick={reset}>Kosongkan jawaban</Btn></div>
+          </section>
+        )}
+
+        {tab === 'result' && !r && (
+          <div className="bg-white rounded-2xl p-6 text-center shadow-sm">
+            <p className="font-bold mb-3">Belum ada hasil.</p><p className="text-slate-600 mb-4">Isi dan hitung kuesioner terlebih dahulu.</p>
+            <Btn onClick={() => setTab('form')}>Ke kuesioner</Btn>
+          </div>
+        )}
+
+        {tab === 'result' && r && (
+          <section>
+            <div className="rounded-3xl p-5 text-center border-4" style={{ background: c.bg, borderColor: c.c }}>
+              <p className="text-xl font-bold" style={{ color: c.c }}>IPSS {r.total} • QoL {r.qol}</p>
+              <p className="text-3xl font-bold mt-1" style={{ color: c.c }}>{c.n}</p>
+              {(r.name || r.age) && <p className="mt-1 text-slate-700">{r.name}{r.name && r.age ? ', ' : ''}{r.age && r.age + ' tahun'}</p>}
+              <p className="text-slate-600 text-base">{fmt(r.date)}</p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 mt-4">
+              {[['Voiding / obstruktif', r.voiding, 20], ['Storage / iritatif', r.storage, 15]].map(([l, v, m]) => (
+                <div key={l} className="bg-white rounded-2xl p-3 shadow-sm"><p className="text-base text-slate-600">{l}</p><p className="text-2xl font-bold">{v}<span className="text-base text-slate-500"> / {m}</span></p>
+                  <div className="h-2 bg-slate-200 rounded-full mt-2"><div className="h-full rounded-full bg-[#1d6fb8]" style={{ width: (v / m) * 100 + '%' }} /></div></div>
+              ))}
+            </div>
+            <p className="text-sm text-slate-600 mt-2">Total IPSS 0–35: ringan 0–7, sedang 8–19, berat 20–35. QoL (0–6) dinilai terpisah.</p>
+
+            <div className="bg-white rounded-2xl p-4 mt-4 shadow-sm"><p className="font-bold mb-2">Saran untuk Anda</p>
+              <ul className="list-disc pl-5 space-y-2">{c.tip.map((t) => <li key={t}>{t}</li>)}</ul></div>
+
+            <div className="mt-4 bg-red-50 border-2 border-red-400 rounded-2xl p-4">
+              <p className="font-bold text-red-800 flex items-center gap-2"><Icon d={I.warn} />Segera ke IGD bila mengalami:</p>
+              <ul className="list-disc pl-5 mt-2 space-y-1 text-red-900"><li>Tidak bisa buang air kecil sama sekali (retensi urine akut)</li><li>Kencing berdarah (hematuria)</li><li>Nyeri pinggang hebat</li><li>Demam menggigil</li></ul>
+            </div>
+
+            <div className="no-print mt-5 grid gap-3">
+              <Btn onClick={save} disabled={r.saved}><Icon d={I.save} />{r.saved ? 'Sudah tersimpan' : 'Simpan ke riwayat'}</Btn>
+              <Btn kind="s" onClick={() => copy(r)}><Icon d={I.copy} />Salin ringkasan untuk dokter</Btn>
+              <Btn kind="s" onClick={print}><Icon d={I.print} />Cetak / simpan PDF</Btn>
+              <Btn kind="s" onClick={() => { reset(); setTab('form'); }}>Isi ulang kuesioner</Btn>
+            </div>
+          </section>
+        )}
+
+        {tab === 'hist' && (
+          <section>
+            <div className="bg-white rounded-2xl p-4 shadow-sm">
+              <p className="font-bold mb-1">Tren total skor IPSS</p>
+              {hist.length ? <Trend data={hist} /> : <p className="text-slate-600 py-6 text-center">Belum ada data. Simpan hasil pertama Anda.</p>}
+              <p className="text-sm text-slate-600">Hijau: ringan • Kuning: sedang • Merah: berat</p>
+            </div>
+            <div className="mt-4 grid gap-3">
+              {[...hist].sort((a, b) => new Date(b.date) - new Date(a.date)).map((h) => {
+                const k = cat(h.total);
+                return (
+                  <div key={h.id} className="bg-white rounded-2xl p-3 shadow-sm flex items-center gap-3">
+                    <div className="w-14 h-14 rounded-xl grid place-items-center text-xl font-bold shrink-0" style={{ background: k.bg, color: k.c }}>{h.total}</div>
+                    <div className="flex-1 min-w-0"><p className="font-bold">IPSS {h.total} • QoL {h.qol}</p><p className="text-base text-slate-600">{fmt(h.date)} • {k.n}{h.sample ? ' • contoh' : ''}</p></div>
+                    <button onClick={() => setHist(hist.filter((x) => x.id !== h.id))} aria-label="Hapus entri" className="w-12 h-12 grid place-items-center rounded-xl text-red-700 border-2 border-red-200"><Icon d={I.trash} /></button>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="mt-4 grid gap-3">
+              <Btn kind="s" onClick={() => { setHist(seed()); say('Data contoh dipulihkan'); }}>Pulihkan data contoh</Btn>
+              <Btn kind="s" onClick={() => { setHist([]); say('Riwayat dikosongkan'); }}>Hapus semua riwayat</Btn>
+            </div>
+          </section>
+        )}
+
+        <p className="text-sm text-slate-600 mt-6 text-center px-2">UroTrack adalah alat bantu skrining dan pemantauan gejala, bukan pengganti diagnosis dokter. Data hanya tersimpan di perangkat Anda.</p>
+      </main>
+
+      {toast && <div role="status" className="fixed left-1/2 -translate-x-1/2 bottom-24 bg-slate-900 text-white px-4 py-2 rounded-full text-base z-20">{toast}</div>}
+
+      <nav className="no-print fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 z-10" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+        <div className="max-w-xl mx-auto grid grid-cols-3">
+          {[['form', 'Kuesioner IPSS', I.form], ['result', 'Hasil & Edukasi', I.res], ['hist', 'Riwayat Tren', I.hist]].map(([k, l, ic]) => (
+            <button key={k} onClick={() => setTab(k)} aria-current={tab === k} className={`min-h-[64px] flex flex-col items-center justify-center gap-1 text-sm font-bold ${tab === k ? 'text-[#1d6fb8] border-t-4 border-[#1d6fb8]' : 'text-slate-500 border-t-4 border-transparent'}`}><Icon d={ic} />{l}</button>
+          ))}
+        </div>
+      </nav>
+    </div>
+  );
+}
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
